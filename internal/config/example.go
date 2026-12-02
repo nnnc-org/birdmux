@@ -8,6 +8,7 @@ veth_pool     = "10.231.0.0/16" # one /30 per namespace profile
 table         = 7300            # routing table birdmux owns
 rule_priority = 100             # birdmux's ip rules: 100 and 101, before NetBird's 105/110
 # netbird_binary = "/run/current-system/sw/bin/netbird"
+# browser       = "firefox"       # what "birdmux browser" runs; or chromium, brave, ...
 
 # The normal netbird.service. birdmux only reads it; it never starts,
 # stops or reconfigures it.

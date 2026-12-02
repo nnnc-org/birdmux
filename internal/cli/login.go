@@ -308,7 +308,7 @@ func newInternalCmd() *cobra.Command {
 		},
 	}
 	run.Flags().SetInterspersed(false)
-	cmd.AddCommand(run)
+	cmd.AddCommand(run, newEnterCmd())
 	return cmd
 }
 

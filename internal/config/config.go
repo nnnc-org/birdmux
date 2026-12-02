@@ -68,6 +68,9 @@ type Defaults struct {
 	// servers from systemd-resolved. They must be reachable without any
 	// VPN, because namespace traffic leaves through the host directly.
 	UpstreamDNS []string `toml:"upstream_dns"`
+	// Browser is what "birdmux browser" runs: firefox (default) or a
+	// Chromium-family browser, as a name on $PATH or an absolute path.
+	Browser string `toml:"browser"`
 }
 
 // Profile is one NetBird identity birdmux knows about.
@@ -406,3 +409,7 @@ func (p *Profile) SocketFor() string {
 func (c *Config) VethPool() netip.Prefix {
 	return netip.MustParsePrefix(c.Defaults.VethPool)
 }
+
+// ValidName reports whether s is a valid profile name. Code that runs as
+// root checks names with it before turning them into paths.
+func ValidName(s string) bool { return nameRE.MatchString(s) }
