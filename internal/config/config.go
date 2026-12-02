@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/nnnc-org/birdmux/internal/layout"
 )
 
 // DefaultPath is where birdmux looks for its config unless told otherwise.
@@ -61,6 +63,11 @@ type Defaults struct {
 	RulePriority int `toml:"rule_priority"`
 	// NetbirdBinary overrides the netbird executable; default is $PATH.
 	NetbirdBinary string `toml:"netbird_binary"`
+	// UpstreamDNS are the servers namespace profiles' NetBird daemons use
+	// for names NetBird does not own. Default: the host's real upstream
+	// servers from systemd-resolved. They must be reachable without any
+	// VPN, because namespace traffic leaves through the host directly.
+	UpstreamDNS []string `toml:"upstream_dns"`
 }
 
 // Profile is one NetBird identity birdmux knows about.
@@ -244,6 +251,13 @@ func (c *Config) Validate() error {
 	if owner, ok := reservedTables[c.Defaults.Table]; ok {
 		add("defaults.table %d is used by %s", c.Defaults.Table, owner)
 	}
+	for _, s := range c.Defaults.UpstreamDNS {
+		if a, err := netip.ParseAddr(s); err != nil {
+			add("defaults.upstream_dns: %v", err)
+		} else if a.IsLoopback() {
+			add("defaults.upstream_dns %s: loopback addresses are not reachable from inside a namespace", a)
+		}
+	}
 	if c.Defaults.Table < 0 {
 		add("defaults.table %d: must be positive", c.Defaults.Table)
 	}
@@ -269,7 +283,7 @@ func (c *Config) Validate() error {
 			}
 		case ModeNamespace:
 			if p.Socket != "" {
-				add("profile %q: namespace profiles cannot set socket (it is /run/birdmux/%s/sock)", name, name)
+				add("profile %q: namespace profiles cannot set socket (birdmux uses %s)", name, layout.For(name).Socket)
 			}
 			src, err := ParseSource(p.Source)
 			if err != nil {
@@ -385,7 +399,7 @@ func (p *Profile) SocketFor() string {
 	if p.Mode == ModeHost {
 		return p.Socket
 	}
-	return "unix:///run/birdmux/" + p.Name + "/sock"
+	return layout.For(p.Name).Socket
 }
 
 // VethPool returns the parsed veth pool. Only valid after Validate.

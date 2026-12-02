@@ -17,7 +17,7 @@ func TestParseExample(t *testing.T) {
 		t.Errorf("host profile socket not defaulted: %+v", h)
 	}
 	e := c.Profiles["client"]
-	if e.SocketFor() != "unix:///run/birdmux/client/sock" {
+	if e.SocketFor() != "unix:///run/birdmux/client/daemon/sock" {
 		t.Errorf("SocketFor = %q", e.SocketFor())
 	}
 	if e.ManagementURL != "https://api.netbird.io:443" {

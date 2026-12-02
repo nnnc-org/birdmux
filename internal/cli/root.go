@@ -67,7 +67,12 @@ out which VPN.`,
 		newStatusCmd(g),
 		newDoctorCmd(g),
 		newConfigCmd(g),
+		newUpCmd(g),
+		newDownCmd(g),
+		newLoginCmd(g),
+		newNetbirdCmd(g),
 		newVersionCmd(g),
+		newInternalCmd(),
 	)
 	return root
 }

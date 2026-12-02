@@ -130,6 +130,8 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 type Profile struct {
 	Name   string `json:"name"`
 	Active bool   `json:"active"`
+	// ID names the profile's files: /var/lib/netbird/<user>/<id>.json.
+	ID string `json:"id"`
 }
 
 // ListProfiles lists the profiles the daemon knows for an OS user. NetBird
@@ -141,7 +143,7 @@ func (c *Client) ListProfiles(ctx context.Context, user string) ([]Profile, erro
 	}
 	out := make([]Profile, 0, len(r.GetProfiles()))
 	for _, p := range r.GetProfiles() {
-		out = append(out, Profile{Name: p.GetName(), Active: p.GetIsActive()})
+		out = append(out, Profile{Name: p.GetName(), Active: p.GetIsActive(), ID: p.GetId()})
 	}
 	return out, nil
 }
