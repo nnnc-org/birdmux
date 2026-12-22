@@ -1,4 +1,4 @@
-// Package config loads and validates /etc/birdmux/config.toml.
+// Package config loads and validates birdmux's config file.
 package config
 
 import (
@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,8 +17,34 @@ import (
 	"github.com/nnnc-org/birdmux/internal/layout"
 )
 
-// DefaultPath is where birdmux looks for its config unless told otherwise.
-const DefaultPath = "/etc/birdmux/config.toml"
+// SystemPath is read when the user has no config of their own.
+const SystemPath = "/etc/birdmux/config.toml"
+
+// UserPath is $XDG_CONFIG_HOME/birdmux/config.toml.
+func UserPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "birdmux", "config.toml")
+}
+
+// DefaultPath is the user's config if it exists, else the system one.
+func DefaultPath() string {
+	if p := UserPath(); fileExists(p) {
+		return p
+	}
+	if fileExists(SystemPath) {
+		return SystemPath
+	}
+	return UserPath()
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
 
 // DefaultHostSocket is the control socket of the system netbird.service.
 const DefaultHostSocket = "unix:///var/run/netbird/sock"
@@ -26,6 +53,10 @@ const DefaultHostSocket = "unix:///var/run/netbird/sock"
 // file exists.
 const ImplicitHostProfile = "host"
 
+// DefaultManagementURL is NetBird's hosted management service, which the
+// NetBird client uses when no management_url is given.
+const DefaultManagementURL = "https://api.netbird.io:443"
+
 // Mode says where a profile's NetBird daemon runs.
 type Mode string
 
@@ -33,8 +64,8 @@ const (
 	// ModeHost is the existing netbird.service in the host network
 	// namespace. birdmux never starts, stops or reconfigures it.
 	ModeHost Mode = "host"
-	// ModeNamespace is a NetBird daemon birdmux runs in its own network
-	// namespace.
+	// ModeNamespace is a NetBird daemon birdmux runs, as the user, in its
+	// own user and network namespace.
 	ModeNamespace Mode = "namespace"
 )
 
@@ -42,8 +73,6 @@ const (
 type Config struct {
 	Defaults Defaults            `toml:"defaults"`
 	Profiles map[string]*Profile `toml:"profile"`
-	Routes   []Route             `toml:"route"`
-	DNS      []DNSRule           `toml:"dns"`
 	Proxies  []Proxy             `toml:"proxy"`
 
 	// Path is the file the config was loaded from; empty for built-in
@@ -53,20 +82,18 @@ type Config struct {
 
 // Defaults holds machine-wide settings.
 type Defaults struct {
-	// VethPool is carved into /30s, one per namespace profile.
-	VethPool string `toml:"veth_pool"`
-	// Table is the routing table birdmux owns in the host namespace.
-	Table int `toml:"table"`
-	// RulePriority is the ip rule priority for Table. RulePriority+1 is
-	// used for the "veth pool bypasses other VPNs" rule. It must sit
-	// below NetBird's rules (105/110).
-	RulePriority int `toml:"rule_priority"`
 	// NetbirdBinary overrides the netbird executable; default is $PATH.
 	NetbirdBinary string `toml:"netbird_binary"`
+	// PastaBinary overrides the pasta executable; default is $PATH.
+	PastaBinary string `toml:"pasta_binary"`
+	// Uplink is the interface namespace traffic leaves through. Default:
+	// the interface of the main routing table's default route, which
+	// bypasses any VPN that routes through its own table (a NetBird or
+	// Tailscale exit node on the host).
+	Uplink string `toml:"uplink"`
 	// UpstreamDNS are the servers namespace profiles' NetBird daemons use
-	// for names NetBird does not own. Default: the host's real upstream
-	// servers from systemd-resolved. They must be reachable without any
-	// VPN, because namespace traffic leaves through the host directly.
+	// for names NetBird does not own. Default: the uplink's DNS servers
+	// from systemd-resolved, else the host's resolv.conf.
 	UpstreamDNS []string `toml:"upstream_dns"`
 	// Browser is what "birdmux browser" runs: firefox (default) or a
 	// Chromium-family browser, as a name on $PATH or an absolute path.
@@ -75,27 +102,10 @@ type Defaults struct {
 
 // Profile is one NetBird identity birdmux knows about.
 type Profile struct {
-	Name          string   `toml:"-"`
-	Mode          Mode     `toml:"mode"`
-	Socket        string   `toml:"socket"`
-	Source        string   `toml:"source"`
-	ManagementURL string   `toml:"management_url"`
-	ExposeToHost  bool     `toml:"expose_to_host"`
-	AutoRoutes    bool     `toml:"auto_routes"`
-	DNSDomains    []string `toml:"dns_domains"`
-	Autostart     bool     `toml:"autostart"`
-}
-
-// Route sends a destination prefix through a profile.
-type Route struct {
-	To  string `toml:"to"`
-	Via string `toml:"via"`
-}
-
-// DNSRule sends queries for a domain to a profile's resolver.
-type DNSRule struct {
-	Domain string `toml:"domain"`
-	Via    string `toml:"via"`
+	Name          string `toml:"-"`
+	Mode          Mode   `toml:"mode"`
+	Socket        string `toml:"socket"`
+	ManagementURL string `toml:"management_url"`
 }
 
 // Proxy is a SOCKS5 listener whose connections leave from a profile's
@@ -105,77 +115,21 @@ type Proxy struct {
 	Listen  string `toml:"listen"`
 }
 
-// Source describes where a namespace profile's peer identity comes from.
-type Source struct {
-	// Adopt is false for a fresh peer.
-	Adopt bool
-	// User and Profile identify the NetBird profile to adopt. User is
-	// empty for NetBird's shared "default" profile.
-	User, Profile string
-}
-
-// String renders the source in config-file syntax.
-func (s Source) String() string {
-	switch {
-	case !s.Adopt:
-		return "new"
-	case s.User == "":
-		return "adopt:" + s.Profile
-	default:
-		return "adopt:" + s.User + "/" + s.Profile
-	}
-}
-
-// ParseSource parses "new", "adopt:default" or "adopt:<user>/<profile>".
-func ParseSource(s string) (Source, error) {
-	if s == "" || s == "new" {
-		return Source{}, nil
-	}
-	rest, ok := strings.CutPrefix(s, "adopt:")
-	if !ok || rest == "" {
-		return Source{}, fmt.Errorf("source %q: want \"new\", \"adopt:default\" or \"adopt:<user>/<profile>\"", s)
-	}
-	if rest == "default" {
-		return Source{Adopt: true, Profile: "default"}, nil
-	}
-	user, prof, ok := strings.Cut(rest, "/")
-	if !ok || user == "" || prof == "" || strings.Contains(prof, "/") {
-		return Source{}, fmt.Errorf("source %q: want \"adopt:<user>/<profile>\"", s)
-	}
-	return Source{Adopt: true, User: user, Profile: prof}, nil
-}
-
-// Interface and unit names are derived from profile names ("bm-<name>"),
-// and Linux caps interface names at 15 bytes.
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,11}$`)
-
-// Tables the kernel or well-known neighbours own.
-var reservedTables = map[int]string{
-	0:    "unspec",
-	52:   "tailscale",
-	253:  "default",
-	254:  "main",
-	255:  "local",
-	7120: "netbird",
-}
 
 // Default returns the built-in config: the host daemon only.
 func Default() *Config {
 	c := &Config{Profiles: map[string]*Profile{}}
+	c.Profiles[ImplicitHostProfile] = &Profile{Mode: ModeHost}
 	c.applyDefaults()
-	c.Profiles[ImplicitHostProfile] = &Profile{
-		Name:   ImplicitHostProfile,
-		Mode:   ModeHost,
-		Socket: DefaultHostSocket,
-	}
 	return c
 }
 
-// Load reads the config at path. A missing file at the default path yields
+// Load reads the config at path. A missing file at a default path yields
 // Default(); a missing file anywhere else is an error.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && path == DefaultPath {
+	if errors.Is(err, fs.ErrNotExist) && (path == UserPath() || path == SystemPath) {
 		return Default(), nil
 	}
 	if err != nil {
@@ -214,23 +168,10 @@ func Parse(data []byte) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
-	d := &c.Defaults
-	if d.VethPool == "" {
-		d.VethPool = "10.231.0.0/16"
-	}
-	if d.Table == 0 {
-		d.Table = 7300
-	}
-	if d.RulePriority == 0 {
-		d.RulePriority = 100
-	}
 	for name, p := range c.Profiles {
 		p.Name = name
 		if p.Mode == ModeHost && p.Socket == "" {
 			p.Socket = DefaultHostSocket
-		}
-		if p.Mode == ModeNamespace && p.ManagementURL == "" {
-			p.ManagementURL = "https://api.netbird.io:443"
 		}
 	}
 }
@@ -240,20 +181,6 @@ func (c *Config) Validate() error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
-	pool, err := netip.ParsePrefix(c.Defaults.VethPool)
-	switch {
-	case err != nil:
-		add("defaults.veth_pool: %v", err)
-	case !pool.Addr().Is4():
-		add("defaults.veth_pool %s: must be IPv4", pool)
-	case pool.Bits() > 30:
-		add("defaults.veth_pool %s: must be /30 or larger", pool)
-	case pool.Masked() != pool:
-		add("defaults.veth_pool %s: host bits set (did you mean %s?)", pool, pool.Masked())
-	}
-	if owner, ok := reservedTables[c.Defaults.Table]; ok {
-		add("defaults.table %d is used by %s", c.Defaults.Table, owner)
-	}
 	for _, s := range c.Defaults.UpstreamDNS {
 		if a, err := netip.ParseAddr(s); err != nil {
 			add("defaults.upstream_dns: %v", err)
@@ -261,15 +188,8 @@ func (c *Config) Validate() error {
 			add("defaults.upstream_dns %s: loopback addresses are not reachable from inside a namespace", a)
 		}
 	}
-	if c.Defaults.Table < 0 {
-		add("defaults.table %d: must be positive", c.Defaults.Table)
-	}
-	if p := c.Defaults.RulePriority; p < 1 || p+1 >= 105 {
-		add("defaults.rule_priority %d: must be between 1 and 103 so birdmux's rules run before NetBird's (105, 110)", p)
-	}
 
 	hosts := 0
-	adopted := map[string]string{}
 	for _, name := range c.ProfileNames() {
 		p := c.Profiles[name]
 		if !nameRE.MatchString(name) {
@@ -281,29 +201,15 @@ func (c *Config) Validate() error {
 			if !strings.HasPrefix(p.Socket, "unix://") && !strings.HasPrefix(p.Socket, "tcp://") {
 				add("profile %q: socket %q must start with unix:// or tcp://", name, p.Socket)
 			}
-			if p.Source != "" || p.ExposeToHost || p.AutoRoutes || p.Autostart || len(p.DNSDomains) > 0 || p.ManagementURL != "" {
+			if p.ManagementURL != "" {
 				add("profile %q: host profiles only take \"mode\" and \"socket\"; birdmux does not manage the host daemon", name)
 			}
 		case ModeNamespace:
 			if p.Socket != "" {
 				add("profile %q: namespace profiles cannot set socket (birdmux uses %s)", name, layout.For(name).Socket)
 			}
-			src, err := ParseSource(p.Source)
-			if err != nil {
-				add("profile %q: %v", name, err)
-			} else if src.Adopt {
-				if other, dup := adopted[src.String()]; dup {
-					add("profiles %q and %q both adopt %s; one NetBird peer cannot run twice", other, name, src)
-				}
-				adopted[src.String()] = name
-			}
-			if !strings.HasPrefix(p.ManagementURL, "https://") && !strings.HasPrefix(p.ManagementURL, "http://") {
+			if p.ManagementURL != "" && !ValidURL(p.ManagementURL) {
 				add("profile %q: management_url %q must be http(s)://", name, p.ManagementURL)
-			}
-			for _, d := range p.DNSDomains {
-				if err := checkDomain(d); err != nil {
-					add("profile %q: dns_domains: %v", name, err)
-				}
 			}
 		case "":
 			add("profile %q: mode is required (\"host\" or \"namespace\")", name)
@@ -315,26 +221,6 @@ func (c *Config) Validate() error {
 		add("only one host profile is allowed; there is one netbird.service in the host namespace")
 	}
 
-	routed := map[netip.Prefix]string{}
-	for i, r := range c.Routes {
-		pfx, err := netip.ParsePrefix(r.To)
-		if err != nil {
-			add("route[%d]: to: %v", i, err)
-		} else if pfx.Masked() != pfx {
-			add("route[%d]: %s has host bits set (did you mean %s?)", i, pfx, pfx.Masked())
-		} else if prev, dup := routed[pfx]; dup && prev != r.Via {
-			add("route[%d]: %s is routed via both %q and %q", i, pfx, prev, r.Via)
-		} else {
-			routed[pfx] = r.Via
-		}
-		c.checkVia(fmt.Sprintf("route[%d]", i), r.Via, add)
-	}
-	for i, d := range c.DNS {
-		if err := checkDomain(d.Domain); err != nil {
-			add("dns[%d]: %v", i, err)
-		}
-		c.checkVia(fmt.Sprintf("dns[%d]", i), d.Via, add)
-	}
 	listens := map[string]bool{}
 	perProfile := map[string]bool{}
 	for i, p := range c.Proxies {
@@ -359,23 +245,6 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func (c *Config) checkVia(where, via string, add func(string, ...any)) {
-	if via == "" {
-		add("%s: via is required", where)
-		return
-	}
-	if _, ok := c.Profiles[via]; !ok {
-		add("%s: unknown profile %q", where, via)
-	}
-}
-
-func checkDomain(d string) error {
-	if d == "" || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") || strings.ContainsAny(d, " ~*") {
-		return fmt.Errorf("invalid domain %q (write it as example.com, without ~, * or dots at the ends)", d)
-	}
-	return nil
 }
 
 // ProfileNames returns profile names sorted, host profile first.
@@ -412,13 +281,12 @@ func (p *Profile) SocketFor() string {
 	return layout.For(p.Name).Socket
 }
 
-// VethPool returns the parsed veth pool. Only valid after Validate.
-func (c *Config) VethPool() netip.Prefix {
-	return netip.MustParsePrefix(c.Defaults.VethPool)
+// ValidURL reports whether s looks like a management URL.
+func ValidURL(s string) bool {
+	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
 }
 
-// ValidName reports whether s is a valid profile name. Code that runs as
-// root checks names with it before turning them into paths.
+// ValidName reports whether s is a valid profile name.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
 // ProxyFor returns the profile's SOCKS5 proxy, or nil.

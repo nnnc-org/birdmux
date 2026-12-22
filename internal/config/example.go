@@ -1,14 +1,16 @@
 package config
 
-// Example is printed by `birdmux config example`; the tests parse it.
-const Example = `# /etc/birdmux/config.toml
+// Example is printed by "birdmux config example"; the tests parse it.
+const Example = `# ~/.config/birdmux/config.toml (or /etc/birdmux/config.toml)
 
 [defaults]
-veth_pool     = "10.231.0.0/16" # one /30 per namespace profile
-table         = 7300            # routing table birdmux owns
-rule_priority = 100             # birdmux's ip rules: 100 and 101, before NetBird's 105/110
-# netbird_binary = "/run/current-system/sw/bin/netbird"
-# browser       = "firefox"       # what "birdmux browser" runs; or chromium, brave, ...
+# netbird_binary = "netbird"      # default: found on $PATH
+# pasta_binary   = "pasta"        # default: found on $PATH (package "passt")
+# uplink         = "eno1"         # where namespace traffic leaves; default:
+#                                 # the main table's default route, which skips
+#                                 # VPN exit nodes on the host
+# upstream_dns   = ["192.0.2.53"] # default: the uplink's DNS servers
+# browser        = "firefox"      # what "birdmux browser" runs
 
 # The normal netbird.service. birdmux only reads it; it never starts,
 # stops or reconfigures it.
@@ -16,26 +18,13 @@ rule_priority = 100             # birdmux's ip rules: 100 and 101, before NetBir
 mode = "host"
 # socket = "unix:///var/run/netbird/sock"
 
-# A second NetBird running in its own network namespace.
+# A second NetBird, run by you (no root) in its own namespace.
 [profile.client]
 mode           = "namespace"
-source         = "new"          # fresh peer; or "adopt:<user>/<profile>" to move an existing one
-management_url = "https://api.netbird.io:443"
-expose_to_host = true           # make its routes and DNS usable from normal apps
-auto_routes    = true           # import the networks its management server offers
-dns_domains    = ["client.internal"]
-autostart      = true
+# management_url = "https://netbird.example.com" # default: NetBird's api.netbird.io
 
-# Explicit routes win over auto-imported ones and settle overlaps.
-[[route]]
-to  = "10.50.0.0/16"
-via = "client"
-
-[[dns]]
-domain = "corp.client.example"
-via    = "client"
-
-# A SOCKS5 proxy whose connections leave from inside the namespace.
+# A SOCKS5 proxy whose connections leave from inside the namespace. Point a
+# browser at it with "remote DNS" on (socks5h) so names resolve there too.
 [[proxy]]
 profile = "client"
 listen  = "127.0.0.1:1081"

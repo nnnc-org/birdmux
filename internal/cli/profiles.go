@@ -13,13 +13,11 @@ import (
 )
 
 type profileRow struct {
-	Name      string `json:"name"`
-	Source    string `json:"source"` // "netbird" or "birdmux"
-	Mode      string `json:"mode"`   // "host", "namespace" or "" (not running anywhere)
-	State     string `json:"state"`
-	ClaimedBy string `json:"claimed_by,omitempty"`
-	Notes     string `json:"notes,omitempty"`
-	Conflict  bool   `json:"conflict,omitempty"`
+	Name   string `json:"name"`
+	Source string `json:"source"` // "netbird" or "birdmux"
+	Mode   string `json:"mode"`   // "host", "namespace" or "" (not running anywhere)
+	State  string `json:"state"`
+	Notes  string `json:"notes,omitempty"`
 }
 
 func newProfilesCmd(g *globals) *cobra.Command {
@@ -55,11 +53,7 @@ Read-only; does not need root.`,
 				if mode == "" {
 					mode = "-"
 				}
-				notes := r.Notes
-				if r.Conflict {
-					notes = "CONFLICT: " + notes
-				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Source, mode, r.State, notes)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Source, mode, r.State, r.Notes)
 			}
 			return tw.Flush()
 		},
@@ -69,22 +63,9 @@ Read-only; does not need root.`,
 }
 
 func buildProfileRows(ctx context.Context, cfg *config.Config, userName string) ([]profileRow, error) {
-	// Which NetBird profiles do birdmux namespace profiles adopt?
-	claims := map[string]string{} // "user/profile" or "default" -> birdmux profile
-	for _, name := range cfg.ProfileNames() {
-		p := cfg.Profiles[name]
-		if p.Mode != config.ModeNamespace {
-			continue
-		}
-		src, _ := config.ParseSource(p.Source) // validated at load
-		if src.Adopt {
-			claims[adoptKey(src.User, src.Profile)] = name
-		}
-	}
-
 	var rows []profileRow
 	if host := cfg.HostProfile(); host != nil {
-		nbRows, err := hostProfileRows(ctx, host, userName, claims)
+		nbRows, err := hostProfileRows(ctx, host, userName)
 		if err != nil {
 			return nil, err
 		}
@@ -110,18 +91,12 @@ func buildProfileRows(ctx context.Context, cfg *config.Config, userName string) 
 		default:
 			r.State = "stopped"
 		}
-		src, _ := config.ParseSource(p.Source)
-		if src.Adopt {
-			r.Notes = joinNotes(r.Notes, "adopts "+src.String())
-		} else {
-			r.Notes = joinNotes(r.Notes, "own peer")
-		}
 		rows = append(rows, r)
 	}
 	return rows, nil
 }
 
-func hostProfileRows(ctx context.Context, host *config.Profile, userName string, claims map[string]string) ([]profileRow, error) {
+func hostProfileRows(ctx context.Context, host *config.Profile, userName string) ([]profileRow, error) {
 	c, err := netbird.Dial(host.SocketFor())
 	if err != nil {
 		return nil, fmt.Errorf("host profile %q: %w", host.Name, err)
@@ -154,28 +129,9 @@ func hostProfileRows(ctx context.Context, host *config.Profile, userName string,
 				r.Notes = joinNotes(r.Notes, "selected by "+active.User)
 			}
 		}
-		key := adoptKey(userName, p.Name)
-		if p.Name == "default" {
-			key = adoptKey("", "default")
-		}
-		if by, ok := claims[key]; ok {
-			r.ClaimedBy = by
-			r.Notes = joinNotes(r.Notes, "adopted by birdmux profile "+by)
-			if p.Active {
-				r.Conflict = true
-				r.Notes = joinNotes(r.Notes, "also selected in netbird.service; the same peer cannot run twice")
-			}
-		}
 		rows = append(rows, r)
 	}
 	return rows, nil
-}
-
-func adoptKey(user, profile string) string {
-	if user == "" {
-		return profile
-	}
-	return user + "/" + profile
 }
 
 func joinNotes(a, b string) string {

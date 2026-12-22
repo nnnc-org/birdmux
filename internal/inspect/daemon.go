@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nnnc-org/birdmux/internal/config"
-	"github.com/nnnc-org/birdmux/internal/conflict"
 	"github.com/nnnc-org/birdmux/internal/netbird"
 )
 
@@ -75,31 +74,6 @@ func QueryAll(ctx context.Context, cfg *config.Config) []*Daemon {
 	}
 	for range names {
 		<-done
-	}
-	return out
-}
-
-// Claims returns the address ranges a daemon occupies: its overlay network
-// and every selected routed network.
-func (d *Daemon) Claims() []conflict.Owned {
-	if d.Status == nil {
-		return nil
-	}
-	var out []conflict.Owned
-	if d.Status.Overlay != nil {
-		out = append(out, conflict.Owned{Owner: d.Profile, Prefix: *d.Status.Overlay, What: "netbird overlay"})
-	}
-	for _, n := range d.Networks {
-		if !n.Selected {
-			continue
-		}
-		for _, p := range n.Prefixes {
-			what := "network " + n.ID
-			if p.Bits() == 0 {
-				what = "exit node " + n.ID
-			}
-			out = append(out, conflict.Owned{Owner: d.Profile, Prefix: p, What: what})
-		}
 	}
 	return out
 }

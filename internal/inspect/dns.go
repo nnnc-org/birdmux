@@ -13,9 +13,10 @@ import (
 const resolvedUpstream = "/run/systemd/resolve/resolv.conf"
 
 // UpstreamDNS returns the DNS servers a namespace's NetBird daemon should
-// use: the configured ones, else the host's real upstream servers. Loopback
+// use: the configured ones, else the uplink's own servers (from
+// systemd-resolved), else the host's real upstream servers. Loopback
 // addresses are dropped because they do not exist inside a namespace.
-func UpstreamDNS(configured []string) ([]netip.Addr, error) {
+func UpstreamDNS(configured []string, uplink string) ([]netip.Addr, error) {
 	if len(configured) > 0 {
 		out := make([]netip.Addr, 0, len(configured))
 		for _, s := range configured {
@@ -26,6 +27,11 @@ func UpstreamDNS(configured []string) ([]netip.Addr, error) {
 			out = append(out, a)
 		}
 		return out, nil
+	}
+	if uplink != "" {
+		if servers := LinkDNS(uplink); len(servers) > 0 {
+			return servers, nil
+		}
 	}
 	for _, path := range []string{resolvedUpstream, "/etc/resolv.conf"} {
 		servers, err := nameservers(path)

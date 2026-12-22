@@ -49,13 +49,3 @@ func TestWriteFirefoxPrefsKeepsUserLines(t *testing.T) {
 		t.Errorf("user.js after two writes:\n%s", s)
 	}
 }
-
-func TestContainsEntry(t *testing.T) {
-	env := []byte("A=1\x00BIRDMUX_ENTER_NONCE=abc\x00B=2\x00")
-	if !containsEntry(env, []byte("BIRDMUX_ENTER_NONCE=abc")) {
-		t.Error("exact entry not found")
-	}
-	if containsEntry(env, []byte("BIRDMUX_ENTER_NONCE=ab")) {
-		t.Error("prefix must not match")
-	}
-}

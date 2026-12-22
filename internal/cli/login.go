@@ -3,37 +3,37 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/nnnc-org/birdmux/internal/config"
 	"github.com/nnnc-org/birdmux/internal/layout"
-	"github.com/nnnc-org/birdmux/internal/nsetup"
-	"github.com/nnnc-org/birdmux/internal/plan"
-	"github.com/nnnc-org/birdmux/internal/state"
+	"github.com/nnnc-org/birdmux/internal/sandbox"
 )
 
 func newLoginCmd(g *globals) *cobra.Command {
-	var setupKeyFile string
-	var noBrowser, dryRun bool
+	var setupKeyFile, mgmtURL string
+	var noBrowser, dryRun, deviceCode, qr bool
 	cmd := &cobra.Command{
 		Use:   "login <profile>",
 		Short: "Log a namespace profile's NetBird daemon in and connect it",
-		Long: `Run "netbird up" against the profile's own daemon, with its DNS resolver on
-the namespace's veth address so apps in the namespace can use it.
+		Long: `Run "netbird up" against the profile's own daemon. The first time, the
+peer registers with the profile's management_url (or --management-url;
+NetBird's hosted service if neither is set): SSO in your normal browser, or
+--setup-key-file. After that it just connects.
 
-Fresh peers register with management_url (SSO in the browser, or
---setup-key-file). Adopted profiles are already registered and just connect.
+Over SSH (or with --device-code) it uses the device-code flow instead: it
+prints a link and a code to enter in a browser on any machine. Otherwise
+the browser's redirect to http://localhost is relayed into the namespace,
+which only works when the browser runs on this machine.
 
 The NetBird CLI runs with its own config directory per profile, so your
 ~/.config/netbird (and which profile netbird.service uses) is not touched.`,
@@ -47,17 +47,17 @@ The NetBird CLI runs with its own config directory per profile, so your
 			if err != nil {
 				return err
 			}
-			st, err := state.Load(layout.StateFile)
-			if err != nil {
-				return err
+			if mgmtURL == "" {
+				mgmtURL = p.ManagementURL
 			}
-			subnet, ok := st.Veth[p.Name]
-			if !ok {
-				return fmt.Errorf("profile %q has never been started; run: sudo birdmux up %s", p.Name, p.Name)
-			}
-			nbArgs := []string{"up", "--dns-resolver-address", layout.VethFor(subnet).ResolverAddr().String()}
-			if src, _ := config.ParseSource(p.Source); !src.Adopt {
-				nbArgs = append(nbArgs, "--management-url", p.ManagementURL)
+			nbArgs := []string{"up"}
+			// Only when given: NetBird remembers the server from the first
+			// login, and its own default is api.netbird.io.
+			if mgmtURL != "" {
+				if !config.ValidURL(mgmtURL) {
+					return fmt.Errorf("--management-url %q must start with https:// or http://", mgmtURL)
+				}
+				nbArgs = append(nbArgs, "--management-url", mgmtURL)
 			}
 			if setupKeyFile != "" {
 				abs, err := filepath.Abs(setupKeyFile)
@@ -69,14 +69,28 @@ The NetBird CLI runs with its own config directory per profile, so your
 			if noBrowser {
 				nbArgs = append(nbArgs, "--no-browser")
 			}
-			if setupKeyFile == "" && !dryRun {
-				return runWithSSORelay(cfg, p, nbArgs, layout.VethFor(subnet).NS, cmd)
+			if qr {
+				nbArgs = append(nbArgs, "--qr")
 			}
-			return execNetbird(cfg, p, nbArgs, dryRun, cmd)
+			if !cmd.Flags().Changed("device-code") && os.Getenv("SSH_CONNECTION") != "" && setupKeyFile == "" {
+				deviceCode = true
+				fmt.Fprintln(cmd.ErrOrStderr(), "birdmux: logged in over SSH, so using the device-code flow (--device-code=false to override)")
+			}
+			if deviceCode {
+				forceDeviceCodeFlow()
+			}
+			if dryRun {
+				return execNetbird(cfg, p, nbArgs, dryRun, cmd)
+			}
+			// The browser redirect only needs relaying for SSO in a local browser.
+			return runLogin(cfg, p, nbArgs, setupKeyFile == "" && !deviceCode, cmd)
 		},
 	}
+	cmd.Flags().StringVar(&mgmtURL, "management-url", "", "management server to register with (default: the profile's management_url, else NetBird's api.netbird.io)")
 	cmd.Flags().StringVar(&setupKeyFile, "setup-key-file", "", "register with a setup key read from this file instead of SSO")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "print the SSO link instead of opening a browser")
+	cmd.Flags().BoolVar(&deviceCode, "device-code", false, "log in with a link and code usable from any machine (default when over SSH)")
+	cmd.Flags().BoolVar(&qr, "qr", false, "also show the login link as a QR code")
 	cmd.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print the netbird command instead of running it")
 	return cmd
 }
@@ -118,14 +132,6 @@ reads or changes your ~/.config/netbird. For the host profile this is just
 	return cmd
 }
 
-func oneNamespaceProfile(cfg *config.Config, name string) (*config.Profile, error) {
-	ps, err := namespaceProfiles(cfg, []string{name})
-	if err != nil {
-		return nil, err
-	}
-	return ps[0], nil
-}
-
 // execNetbird replaces this process with the netbird CLI aimed at a
 // profile's daemon, so its prompts, colours and Ctrl-C work normally.
 func execNetbird(cfg *config.Config, p *config.Profile, args []string, dryRun bool, cmd *cobra.Command) error {
@@ -134,11 +140,11 @@ func execNetbird(cfg *config.Config, p *config.Profile, args []string, dryRun bo
 		return err
 	}
 	if dryRun {
-		fmt.Fprintf(cmd.OutOrStdout(), "NB_DAEMON_ADDR=%s ", plan.QuoteArg(envValue(env, "NB_DAEMON_ADDR")))
+		fmt.Fprintf(cmd.OutOrStdout(), "NB_DAEMON_ADDR=%s ", quoteArg(envValue(env, "NB_DAEMON_ADDR")))
 		if p.Mode == config.ModeNamespace {
-			fmt.Fprintf(cmd.OutOrStdout(), "XDG_CONFIG_HOME=%s ", plan.QuoteArg(envValue(env, "XDG_CONFIG_HOME")))
+			fmt.Fprintf(cmd.OutOrStdout(), "XDG_CONFIG_HOME=%s ", quoteArg(envValue(env, "XDG_CONFIG_HOME")))
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), plan.QuoteArgs(argv))
+		fmt.Fprintln(cmd.OutOrStdout(), quoteArgs(argv))
 		return nil
 	}
 	return syscall.Exec(path, argv, env)
@@ -162,13 +168,14 @@ func netbirdCommand(cfg *config.Config, p *config.Profile, args []string, dryRun
 	env := setEnv(os.Environ(), "NB_DAEMON_ADDR", sock)
 
 	if p.Mode == config.ModeNamespace {
-		if sockPath := strings.TrimPrefix(sock, "unix://"); !dryRun && !fileExists(sockPath) {
-			return "", nil, nil, fmt.Errorf("profile %q is not running (no %s); run: sudo birdmux up %s", p.Name, sockPath, p.Name)
+		// NixOS's wrapper sets NB_CONFIG for the host daemon; the CLI warns
+		// about it and it means nothing for this profile.
+		env = sandbox.WithoutEnv(env, "NB_CONFIG")
+		l := layout.For(p.Name)
+		if !dryRun && sandbox.Ping(l.Control) != nil {
+			return "", nil, nil, fmt.Errorf("profile %q is not running; start it with: birdmux up %s", p.Name, p.Name)
 		}
-		dir, err := netbirdCLIConfigDir(p.Name)
-		if err != nil {
-			return "", nil, nil, err
-		}
+		dir := l.CLIConfig
 		if !dryRun {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return "", nil, nil, err
@@ -184,83 +191,67 @@ func netbirdCommand(cfg *config.Config, p *config.Profile, args []string, dryRun
 	return path, argv, env, nil
 }
 
-// runWithSSORelay runs the netbird CLI as a child while relaying the host's
-// localhost SSO callback ports to the namespace's veth address, where the
-// daemon's callback server listens. Without this the browser's redirect to
-// http://localhost:53000 hits the host, where nothing listens.
-func runWithSSORelay(cfg *config.Config, p *config.Profile, args []string, nsAddr netip.Addr, cmd *cobra.Command) error {
+// runLogin runs the netbird CLI as a child; with relay, the namespace
+// meanwhile relays the host's localhost SSO callback ports to the daemon inside it.
+// Without this the browser's redirect to http://localhost:53000 hits the
+// host, where nothing listens. The listening sockets are opened here, on
+// the host, and handed to the namespace over its control socket.
+func runLogin(cfg *config.Config, p *config.Profile, args []string, relay bool, cmd *cobra.Command) error {
 	path, argv, env, err := netbirdCommand(cfg, p, args, false)
 	if err != nil {
 		return err
 	}
-	var relays []net.Listener
+	var files []*os.File
 	for _, port := range layout.SSOPorts {
+		if !relay {
+			break
+		}
 		// Browsers may try localhost as ::1 first; relay both.
 		for _, lo := range []string{"127.0.0.1", "::1"} {
-			ln, err := net.Listen("tcp", netip.AddrPortFrom(netip.MustParseAddr(lo), port).String())
+			ln, err := net.Listen("tcp", net.JoinHostPort(lo, strconv.Itoa(int(port))))
 			if err != nil {
 				if lo == "127.0.0.1" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "birdmux: cannot relay SSO port %d (%v); if the browser redirect to it fails, retry once it is free\n", port, err)
 				}
 				continue
 			}
-			relays = append(relays, ln)
-			go relay(ln, netip.AddrPortFrom(nsAddr, port).String())
+			f, err := ln.(*net.TCPListener).File()
+			ln.Close()
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			files = append(files, f)
 		}
 	}
-	defer func() {
-		for _, ln := range relays {
-			ln.Close()
+	if len(files) > 0 {
+		stop, err := sandbox.Relay(layout.For(p.Name).Control, files)
+		if err != nil {
+			return fmt.Errorf("SSO relay: %w", err)
 		}
-	}()
+		defer stop()
+	}
 
 	child := exec.Command(path, argv[1:]...)
 	child.Env = env
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Ctrl-C reaches the child through the terminal's process group; birdmux
-	// keeps relaying until the child exits.
-	signal.Ignore(os.Interrupt)
+	// catches it (to keep relaying until the child exits) rather than
+	// ignoring it, because an ignored signal stays ignored in the child.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
 	if err := child.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return errSilent
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				return exitCode(128 + int(ws.Signal()))
+			}
+			return exitCode(ee.ExitCode())
 		}
 		return err
 	}
 	return nil
-}
-
-func relay(ln net.Listener, to string) {
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer c.Close()
-			u, err := net.DialTimeout("tcp", to, 5*time.Second)
-			if err != nil {
-				return
-			}
-			defer u.Close()
-			go func() { io.Copy(u, c); u.(*net.TCPConn).CloseWrite() }()
-			io.Copy(c, u)
-		}()
-	}
-}
-
-// netbirdCLIConfigDir isolates the netbird CLI's local state (its
-// "active profile" mirror) per birdmux profile.
-func netbirdCLIConfigDir(profile string) (string, error) {
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.New("cannot find your home directory for the netbird CLI's config")
-		}
-		base = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(base, "birdmux", "netbird-cli", profile), nil
 }
 
 func setEnv(env []string, key, val string) []string {
@@ -280,36 +271,6 @@ func envValue(env []string, key string) string {
 		}
 	}
 	return ""
-}
-
-func newInternalCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:    "internal",
-		Short:  "Commands birdmux's systemd units run; not for direct use",
-		Hidden: true,
-	}
-	run := &cobra.Command{
-		Use:   "run-daemon <profile> -- <netbird> <args...>",
-		Short: "Give the unit a private /etc with the profile's upstream DNS, then exec NetBird",
-		Args:  cobra.MinimumNArgs(2),
-		RunE: func(_ *cobra.Command, args []string) error {
-			argv := args[1:]
-			if argv[0] == "--" {
-				argv = argv[1:]
-			}
-			if len(argv) == 0 {
-				return errors.New("no daemon command given")
-			}
-			if err := nsetup.PrepareEtc(args[0]); err != nil {
-				return err
-			}
-			// Same process, same mount namespace: NetBird sees the overlay.
-			return syscall.Exec(argv[0], argv, os.Environ())
-		},
-	}
-	run.Flags().SetInterspersed(false)
-	cmd.AddCommand(run, newEnterCmd(), newSocksCmd())
-	return cmd
 }
 
 // userXDGConfigVar carries the user's own XDG_CONFIG_HOME past the netbird
@@ -341,7 +302,7 @@ else
 	unset XDG_CONFIG_HOME
 fi
 unset ` + userXDGConfigVar + `
-` + plan.QuoteArg(real) + ` "$@" >/dev/null 2>&1 &
+` + quoteArg(real) + ` "$@" >/dev/null 2>&1 &
 `
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte(script), 0o700); err != nil {
 		return nil, err
@@ -359,4 +320,15 @@ func lookupEnv(env []string, key string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// forceDeviceCodeFlow makes the netbird CLI (which inherits this
+// environment) choose NetBird's device-code login. NetBird decides from
+// the environment alone: any sign of a graphical session (these variables,
+// or an x11/wayland XDG_SESSION_TYPE) selects the browser-redirect flow.
+func forceDeviceCodeFlow() {
+	for _, k := range []string{"DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "DESKTOP_SESSION", "XDG_CURRENT_DESKTOP"} {
+		os.Unsetenv(k)
+	}
+	os.Setenv("XDG_SESSION_TYPE", "tty")
 }

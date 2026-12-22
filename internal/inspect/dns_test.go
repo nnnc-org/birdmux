@@ -22,11 +22,21 @@ search example.org vpn.example.com
 }
 
 func TestUpstreamConfigured(t *testing.T) {
-	got, err := UpstreamDNS([]string{"1.1.1.1", "9.9.9.9"})
+	got, err := UpstreamDNS([]string{"1.1.1.1", "9.9.9.9"}, "")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("UpstreamDNS = %v, %v", got, err)
 	}
-	if _, err := UpstreamDNS([]string{"nope"}); err == nil {
+	if _, err := UpstreamDNS([]string{"nope"}, ""); err == nil {
 		t.Fatal("bad address accepted")
+	}
+}
+
+func TestParseResolvectlDNS(t *testing.T) {
+	got := parseResolvectlDNS("Link 2 (eno1): 192.0.2.15 192.0.2.13 1.1.1.1#cloudflare-dns.com 127.0.0.53 fe80::1%eno1\n")
+	if len(got) != 3 || got[0].String() != "192.0.2.15" || got[2].String() != "1.1.1.1" {
+		t.Fatalf("parseResolvectlDNS = %v", got)
+	}
+	if got := parseResolvectlDNS("Link 3 (wlp4s0):\n"); len(got) != 0 {
+		t.Fatalf("empty link = %v", got)
 	}
 }

@@ -35,6 +35,10 @@ func (g *globals) loadConfig() (*config.Config, error) {
 func Execute() int {
 	cmd := newRoot()
 	if err := cmd.Execute(); err != nil {
+		var code exitCode
+		if errors.As(err, &code) {
+			return int(code)
+		}
 		if !errors.Is(err, errSilent) {
 			fmt.Fprintln(os.Stderr, "birdmux:", err)
 		}
@@ -49,12 +53,12 @@ func newRoot() *cobra.Command {
 		Use:   "birdmux",
 		Short: "Run several NetBird profiles at once and route traffic between them",
 		Long: `birdmux runs extra NetBird profiles side by side, each in its own network
-namespace, next to the normal netbird.service, and decides which traffic goes
-out which VPN.`,
+namespace, next to the normal netbird.service. No root needed: you get a
+shell, apps, or a SOCKS5 proxy whose traffic goes out that profile.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	defPath := config.DefaultPath
+	defPath := config.DefaultPath()
 	if p := os.Getenv("BIRDMUX_CONFIG"); p != "" {
 		defPath = p
 	}
@@ -67,6 +71,7 @@ out which VPN.`,
 		newStatusCmd(g),
 		newDoctorCmd(g),
 		newConfigCmd(g),
+		newRunCmd(g),
 		newUpCmd(g),
 		newDownCmd(g),
 		newLoginCmd(g),

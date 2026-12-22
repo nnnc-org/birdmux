@@ -21,11 +21,11 @@ func newDoctorCmd(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check this machine for anything that would stop birdmux working",
-		Long: `Check the NetBird install, the daemons, ip rules and routing tables, the
-veth address pool, forwarding, reverse-path filtering, DNS, kernel modules
-and firewall tables.
+		Long: `Check that unprivileged user namespaces work, that pasta and netbird are
+installed, which uplink namespace traffic uses, the kernel modules, and
+every profile's daemon.
 
-Read-only. Run it with sudo to include the nftables check.
+Read-only; needs no root.
 Exits non-zero if any check fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -34,7 +34,7 @@ Exits non-zero if any check fails.`,
 				return err
 			}
 			ctx := cmd.Context()
-			host := inspect.GatherHost(ctx, cfg.Defaults.NetbirdBinary)
+			host := inspect.GatherHost(ctx, cfg.Defaults.NetbirdBinary, cfg.Defaults.PastaBinary, cfg.Defaults.Uplink)
 			daemons := inspect.QueryAll(ctx, cfg)
 			checks := doctor.Evaluate(cfg, host, daemons)
 

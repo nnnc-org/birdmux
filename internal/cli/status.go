@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/nnnc-org/birdmux/internal/config"
 	"github.com/nnnc-org/birdmux/internal/inspect"
 	"github.com/nnnc-org/birdmux/internal/layout"
+	"github.com/nnnc-org/birdmux/internal/sandbox"
 )
 
 func newStatusCmd(g *globals) *cobra.Command {
@@ -157,15 +157,12 @@ func humanDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
-// proxyState describes a profile's SOCKS5 proxy for status output.
+// proxyState describes a profile's SOCKS5 proxy for status output. The
+// proxy lives and dies with the namespace.
 func proxyState(profile string, px *config.Proxy) string {
 	url := "socks5h://" + px.Listen
-	l := layout.For(profile)
-	if !fileExists(l.ProxySocketPath) {
-		return url + "  (not set up; run: sudo birdmux up " + profile + ")"
-	}
-	if exec.Command("systemctl", "is-active", "-q", l.ProxySocket).Run() != nil {
-		return url + "  (not listening)"
+	if sandbox.Ping(layout.For(profile).Control) != nil {
+		return url + "  (profile not running)"
 	}
 	return url + "  listening"
 }

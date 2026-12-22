@@ -32,8 +32,10 @@ func newConfigCmd(g *globals) *cobra.Command {
 					p := cfg.Profiles[n]
 					extra := p.SocketFor()
 					if p.Mode == config.ModeNamespace {
-						src, _ := config.ParseSource(p.Source)
-						extra = src.String() + ", " + p.ManagementURL
+						extra = p.ManagementURL
+						if extra == "" {
+							extra = config.DefaultManagementURL + " (NetBird's default)"
+						}
 					}
 					fmt.Fprintf(cmd.OutOrStdout(), "  %-12s %-9s %s\n", n, p.Mode, extra)
 				}
