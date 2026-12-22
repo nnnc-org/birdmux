@@ -42,6 +42,9 @@ func newStatusCmd(g *globals) *cobra.Command {
 					fmt.Fprintln(cmd.OutOrStdout())
 				}
 				printDaemon(cmd.OutOrStdout(), d, g.verbose)
+				if p := cfg.Profiles[d.Profile]; p != nil && p.Mode == config.ModeNamespace && d.Running && d.Status != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %-16s %s\n", "wireguard", wgPortState(cfg.WireguardPort(d.Profile), d.Status.WGPort))
+				}
 				if px := cfg.ProxyFor(d.Profile); px != nil {
 					fmt.Fprintf(cmd.OutOrStdout(), "  %-16s %s\n", "proxy", proxyState(d.Profile, px))
 				}
@@ -155,6 +158,15 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%dh %dm", hours, int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dm", int(d.Minutes()))
+}
+
+// wgPortState describes the forwarded WireGuard port for status output.
+func wgPortState(want, running int) string {
+	s := fmt.Sprintf("udp/%d, forwarded from the host for direct connections", want)
+	if running != 0 && running != want {
+		s += fmt.Sprintf(" (daemon still on %d; restart the profile)", running)
+	}
+	return s
 }
 
 // proxyState describes a profile's SOCKS5 proxy for status output. The

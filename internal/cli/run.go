@@ -60,7 +60,7 @@ watch the logs while trying things out.`,
 				return err
 			}
 			o := sandbox.Options{
-				Spec:   sandbox.Spec{Profile: p.Name, Self: self, Netbird: nb},
+				Spec:   sandbox.Spec{Profile: p.Name, Self: self, Netbird: nb, WGPort: cfg.WireguardPort(p.Name)},
 				Pasta:  pasta,
 				Uplink: cfg.Defaults.Uplink,
 				Log:    log.New(os.Stderr, "", 0),

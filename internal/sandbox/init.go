@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -62,6 +63,10 @@ func NSInit() error {
 
 	nb := exec.Command(spec.Self, "internal", "nb-daemon")
 	nb.Env = append(os.Environ(), specEnv+"="+mustJSON(spec))
+	if spec.WGPort > 0 {
+		// NixOS's netbird wrapper defaults this to 51820 when unset.
+		nb.Env = append(nb.Env, "NB_WIREGUARD_PORT="+strconv.Itoa(spec.WGPort))
+	}
 	nb.Stdout, nb.Stderr = os.Stderr, os.Stderr
 	nb.SysProcAttr = &syscall.SysProcAttr{
 		// Its own mount namespace, so the extra mounts below it (state dir,
@@ -150,6 +155,11 @@ func NBDaemon() error {
 	}
 	if err := bindOver(l.SocketDir, "/var/run/netbird"); err != nil {
 		return err
+	}
+	if spec.WGPort > 0 {
+		if err := setWireguardPort("/var/lib/netbird/config.json", spec.WGPort); err != nil {
+			return fmt.Errorf("set WireGuard port: %w", err)
+		}
 	}
 	argv := []string{spec.Netbird, "service", "run",
 		"--log-file", "console",

@@ -79,3 +79,27 @@ func TestProxyValidation(t *testing.T) {
 		t.Errorf("valid v6 loopback proxy rejected: %v", err)
 	}
 }
+
+func TestWireguardPorts(t *testing.T) {
+	c, err := Parse([]byte("[profile.h]\nmode=\"host\"\n[profile.b]\nmode=\"namespace\"\n[profile.a]\nmode=\"namespace\"\n[profile.c]\nmode=\"namespace\"\nwireguard_port=52000\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []int{c.WireguardPort("a"), c.WireguardPort("b"), c.WireguardPort("c")}; got[0] != 51821 || got[1] != 51822 || got[2] != 52000 {
+		t.Errorf("ports = %v, want [51821 51822 52000]", got)
+	}
+	cases := map[string]struct{ cfg, want string }{
+		"host port": {"[profile.h]\nmode=\"host\"\n[profile.a]\nmode=\"namespace\"\nwireguard_port=51820", "netbird.service's port"},
+		"clash":     {"[profile.a]\nmode=\"namespace\"\n[profile.b]\nmode=\"namespace\"\nwireguard_port=51821", "both use wireguard_port 51821"},
+		"range":     {"[profile.a]\nmode=\"namespace\"\nwireguard_port=70000", "not a port"},
+		"on host":   {"[profile.h]\nmode=\"host\"\nwireguard_port=51830", "only applies to namespace"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.cfg))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}

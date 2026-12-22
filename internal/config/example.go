@@ -22,6 +22,8 @@ mode = "host"
 [profile.client]
 mode           = "namespace"
 # management_url = "https://netbird.example.com" # default: NetBird's api.netbird.io
+# wireguard_port = 51821  # default: 51821, 51822, ... by name; pasta forwards it
+#                         # from the host so peers can connect directly
 
 # A SOCKS5 proxy whose connections leave from inside the namespace. Point a
 # browser at it with "remote DNS" on (socks5h) so names resolve there too.

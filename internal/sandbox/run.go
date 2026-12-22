@@ -51,6 +51,8 @@ type Spec struct {
 	// runs as root); commands get a nested namespace that maps them back.
 	UID int `json:"uid"`
 	GID int `json:"gid"`
+	// WGPort is the profile's WireGuard port; pasta forwards it from the host.
+	WGPort int `json:"wg_port"`
 	// Proxy is true when fd 3 is a listening socket (opened on the host)
 	// for the SOCKS5 proxy.
 	Proxy bool `json:"proxy"`
@@ -148,7 +150,7 @@ func Run(ctx context.Context, o Options) error {
 	done := make(chan error, 1)
 	go func() { done <- init.Wait() }()
 
-	sup := &pastaSupervisor{bin: o.Pasta, pid: init.Process.Pid, log: o.Log, profile: o.Profile}
+	sup := &pastaSupervisor{bin: o.Pasta, pid: init.Process.Pid, wgPort: o.WGPort, log: o.Log, profile: o.Profile}
 	if err := sup.start(uplink); err != nil {
 		_ = init.Process.Kill()
 		<-done
@@ -216,6 +218,7 @@ func Run(ctx context.Context, o Options) error {
 type pastaSupervisor struct {
 	bin     string
 	pid     int
+	wgPort  int
 	profile string
 	log     *log.Logger
 	uplink  inspect.Uplink
@@ -226,11 +229,12 @@ type pastaSupervisor struct {
 func (s *pastaSupervisor) start(u inspect.Uplink) error {
 	args := []string{
 		"--config-net", "--foreground", "--quiet",
-		// Nothing is forwarded in or out: the proxy and SSO relay use
-		// sockets birdmux opens itself. Without these, pasta would publish
-		// every port bound in the namespace on the host, and the host's
-		// loopback inside the namespace.
-		"-t", "none", "-u", "none", "-T", "none", "-U", "none",
+		// Only the WireGuard port is forwarded (same number on both sides,
+		// so WireGuard and NAT traversal leave from the host port peers
+		// reach). The proxy and SSO relay use sockets birdmux opens itself.
+		// Without these, pasta would publish every port bound in the
+		// namespace on the host, and the host's loopback inside it.
+		"-t", "none", "-u", udpForward(s.wgPort), "-T", "none", "-U", "none",
 		// The gateway address is the real gateway, not the host's loopback.
 		"--no-map-gw",
 		"--outbound-if4", u.V4,
@@ -306,4 +310,11 @@ func loadSpec() (Spec, error) {
 	}
 	os.Unsetenv(specEnv)
 	return s, json.Unmarshal([]byte(raw), &s)
+}
+
+func udpForward(port int) string {
+	if port <= 0 {
+		return "none"
+	}
+	return strconv.Itoa(port)
 }

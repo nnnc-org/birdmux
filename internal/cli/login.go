@@ -50,7 +50,7 @@ The NetBird CLI runs with its own config directory per profile, so your
 			if mgmtURL == "" {
 				mgmtURL = p.ManagementURL
 			}
-			nbArgs := []string{"up"}
+			nbArgs := []string{"up", "--wireguard-port", strconv.Itoa(cfg.WireguardPort(p.Name))}
 			// Only when given: NetBird remembers the server from the first
 			// login, and its own default is api.netbird.io.
 			if mgmtURL != "" {
@@ -171,6 +171,10 @@ func netbirdCommand(cfg *config.Config, p *config.Profile, args []string, dryRun
 		// NixOS's wrapper sets NB_CONFIG for the host daemon; the CLI warns
 		// about it and it means nothing for this profile.
 		env = sandbox.WithoutEnv(env, "NB_CONFIG")
+		// The wrapper also defaults NB_WIREGUARD_PORT to the host's 51820, and
+		// NB_* variables beat flags: any "netbird up" would move the profile
+		// off its forwarded port.
+		env = setEnv(env, "NB_WIREGUARD_PORT", strconv.Itoa(cfg.WireguardPort(p.Name)))
 		l := layout.For(p.Name)
 		if !dryRun && sandbox.Ping(l.Control) != nil {
 			return "", nil, nil, fmt.Errorf("profile %q is not running; start it with: birdmux up %s", p.Name, p.Name)

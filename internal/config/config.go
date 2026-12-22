@@ -53,6 +53,10 @@ const DefaultHostSocket = "unix:///var/run/netbird/sock"
 // file exists.
 const ImplicitHostProfile = "host"
 
+// HostWireguardPort is NetBird's default port, normally held on the host by
+// netbird.service.
+const HostWireguardPort = 51820
+
 // DefaultManagementURL is NetBird's hosted management service, which the
 // NetBird client uses when no management_url is given.
 const DefaultManagementURL = "https://api.netbird.io:443"
@@ -106,6 +110,10 @@ type Profile struct {
 	Mode          Mode   `toml:"mode"`
 	Socket        string `toml:"socket"`
 	ManagementURL string `toml:"management_url"`
+	// WireguardPort is the UDP port of the profile's WireGuard interface, and
+	// the one host port pasta forwards into the namespace so peers can
+	// connect directly. Default: see WireguardPort.
+	WireguardPort int `toml:"wireguard_port"`
 }
 
 // Proxy is a SOCKS5 listener whose connections leave from a profile's
@@ -217,6 +225,27 @@ func (c *Config) Validate() error {
 			add("profile %q: unknown mode %q (want \"host\" or \"namespace\")", name, p.Mode)
 		}
 	}
+	ports := map[int]string{}
+	for _, name := range c.ProfileNames() {
+		p := c.Profiles[name]
+		if p.Mode != ModeNamespace {
+			if p.WireguardPort != 0 {
+				add("profile %q: wireguard_port only applies to namespace profiles", name)
+			}
+			continue
+		}
+		port := c.WireguardPort(name)
+		switch {
+		case port < 1 || port > 65535:
+			add("profile %q: wireguard_port %d is not a port", name, port)
+		case port == HostWireguardPort && c.HostProfile() != nil:
+			add("profile %q: wireguard_port %d is netbird.service's port on the host", name, port)
+		case ports[port] != "":
+			add("profiles %q and %q both use wireguard_port %d", ports[port], name, port)
+		default:
+			ports[port] = name
+		}
+	}
 	if hosts > 1 {
 		add("only one host profile is allowed; there is one netbird.service in the host namespace")
 	}
@@ -288,6 +317,27 @@ func ValidURL(s string) bool {
 
 // ValidName reports whether s is a valid profile name.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
+
+// WireguardPort is a namespace profile's WireGuard port: wireguard_port, or
+// 51821, 51822, ... by the profile's place among namespace profiles
+// sorted by name (51820 is left to netbird.service).
+func (c *Config) WireguardPort(profile string) int {
+	if p := c.Profiles[profile]; p != nil && p.WireguardPort != 0 {
+		return p.WireguardPort
+	}
+	n := 0
+	for _, name := range c.ProfileNames() {
+		p := c.Profiles[name]
+		if p.Mode != ModeNamespace {
+			continue
+		}
+		n++
+		if name == profile {
+			return HostWireguardPort + n
+		}
+	}
+	return 0
+}
 
 // ProxyFor returns the profile's SOCKS5 proxy, or nil.
 func (c *Config) ProxyFor(profile string) *Proxy {
