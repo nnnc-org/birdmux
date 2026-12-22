@@ -17,6 +17,19 @@ import (
 // Version is set at build time with -ldflags "-X .../cli.Version=...".
 var Version = "dev"
 
+// DefaultPasta is the pasta used when the config names none. Packagers set
+// it to an absolute path at build time:
+//
+//	-ldflags "-X github.com/nnnc-org/birdmux/internal/cli.DefaultPasta=/nix/store/.../bin/pasta"
+var DefaultPasta = "pasta"
+
+func pastaBinary(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	return DefaultPasta
+}
+
 // errSilent makes the process exit non-zero without printing anything more;
 // the command has already explained the problem.
 var errSilent = errors.New("")

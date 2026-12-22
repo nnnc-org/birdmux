@@ -34,7 +34,7 @@ Exits non-zero if any check fails.`,
 				return err
 			}
 			ctx := cmd.Context()
-			host := inspect.GatherHost(ctx, cfg.Defaults.NetbirdBinary, cfg.Defaults.PastaBinary, cfg.Defaults.Uplink)
+			host := inspect.GatherHost(ctx, cfg.Defaults.NetbirdBinary, pastaBinary(cfg.Defaults.PastaBinary), cfg.Defaults.Uplink)
 			daemons := inspect.QueryAll(ctx, cfg)
 			checks := doctor.Evaluate(cfg, host, daemons)
 

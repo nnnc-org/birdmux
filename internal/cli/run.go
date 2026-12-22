@@ -47,7 +47,7 @@ watch the logs while trying things out.`,
 			if err != nil {
 				return err
 			}
-			pasta, err := findBinary(cfg.Defaults.PastaBinary, "pasta", "install pasta (package \"passt\") or set defaults.pasta_binary")
+			pasta, err := findBinary(pastaBinary(cfg.Defaults.PastaBinary), "pasta", "install pasta (package \"passt\") or set defaults.pasta_binary")
 			if err != nil {
 				return err
 			}

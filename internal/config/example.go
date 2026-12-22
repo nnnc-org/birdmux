@@ -5,7 +5,7 @@ const Example = `# ~/.config/birdmux/config.toml (or /etc/birdmux/config.toml)
 
 [defaults]
 # netbird_binary = "netbird"      # default: found on $PATH
-# pasta_binary   = "pasta"        # default: found on $PATH (package "passt")
+# pasta_binary   = "pasta"        # default: the packaged pasta, else $PATH ("passt")
 # uplink         = "eno1"         # where namespace traffic leaves; default:
 #                                 # the main table's default route, which skips
 #                                 # VPN exit nodes on the host
