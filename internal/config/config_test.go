@@ -94,3 +94,16 @@ func TestParseSource(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyValidation(t *testing.T) {
+	base := "[profile.a]\nmode=\"namespace\"\n"
+	for name, tc := range map[string]struct{ cfg, want string }{
+		"not loopback":    {base + "[[proxy]]\nprofile=\"a\"\nlisten=\"0.0.0.0:1080\"", "not a loopback"},
+		"two per profile": {base + "[[proxy]]\nprofile=\"a\"\nlisten=\"127.0.0.1:1080\"\n[[proxy]]\nprofile=\"a\"\nlisten=\"127.0.0.1:1081\"", "already has a proxy"},
+	} {
+		_, err := Parse([]byte(tc.cfg))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}

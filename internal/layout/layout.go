@@ -23,6 +23,10 @@ const (
 	StateFile = StateRoot + "/state.json"
 	// LockFile serialises concurrent birdmux runs.
 	LockFile = RunRoot + "/lock"
+	// SandboxBinary is a world-readable copy of birdmux for sandboxed units
+	// (the proxy runs as a dynamic user, which cannot reach a binary under
+	// a private home directory).
+	SandboxBinary = RunRoot + "/bin/birdmux"
 	// NsIf is the namespace end of every veth pair.
 	NsIf = "bm0"
 	// HostIfPrefix starts the host end of every veth pair.
@@ -65,6 +69,10 @@ type L struct {
 	// AppResolv is the resolv.conf for apps run in the namespace; it
 	// points at NetBird's resolver.
 	AppResolv string
+	// ProxySocket and ProxyService are the SOCKS5 proxy's units. "_" cannot
+	// appear in profile names, so they never collide with another profile's.
+	ProxySocket, ProxySocketPath   string
+	ProxyService, ProxyServicePath string
 }
 
 // For returns the layout for a profile name. Names are validated by the
@@ -74,20 +82,24 @@ func For(name string) L {
 	run := filepath.Join(RunRoot, name)
 	sock := filepath.Join(run, "daemon")
 	return L{
-		Name:           name,
-		Netns:          NetnsPrefix + name,
-		NetnsPath:      filepath.Join(NetnsDir, NetnsPrefix+name),
-		HostIf:         HostIfPrefix + name,
-		Unit:           "birdmux-" + name + ".service",
-		UnitPath:       filepath.Join(UnitDir, "birdmux-"+name+".service"),
-		StateDir:       state,
-		NetbirdState:   filepath.Join(state, "netbird"),
-		RunDir:         run,
-		SocketDir:      sock,
-		Socket:         "unix://" + filepath.Join(sock, "sock"),
-		OverlayDir:     filepath.Join(run, "overlay"),
-		UpstreamResolv: filepath.Join(run, "resolv.upstream"),
-		AppResolv:      filepath.Join(run, "resolv.conf"),
+		Name:             name,
+		Netns:            NetnsPrefix + name,
+		NetnsPath:        filepath.Join(NetnsDir, NetnsPrefix+name),
+		HostIf:           HostIfPrefix + name,
+		Unit:             "birdmux-" + name + ".service",
+		UnitPath:         filepath.Join(UnitDir, "birdmux-"+name+".service"),
+		StateDir:         state,
+		NetbirdState:     filepath.Join(state, "netbird"),
+		RunDir:           run,
+		SocketDir:        sock,
+		Socket:           "unix://" + filepath.Join(sock, "sock"),
+		OverlayDir:       filepath.Join(run, "overlay"),
+		UpstreamResolv:   filepath.Join(run, "resolv.upstream"),
+		AppResolv:        filepath.Join(run, "resolv.conf"),
+		ProxySocket:      "birdmux-" + name + "_proxy.socket",
+		ProxySocketPath:  filepath.Join(UnitDir, "birdmux-"+name+"_proxy.socket"),
+		ProxyService:     "birdmux-" + name + "_proxy.service",
+		ProxyServicePath: filepath.Join(UnitDir, "birdmux-"+name+"_proxy.service"),
 	}
 }
 

@@ -3,12 +3,15 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/nnnc-org/birdmux/internal/config"
 	"github.com/nnnc-org/birdmux/internal/inspect"
+	"github.com/nnnc-org/birdmux/internal/layout"
 )
 
 func newStatusCmd(g *globals) *cobra.Command {
@@ -39,6 +42,9 @@ func newStatusCmd(g *globals) *cobra.Command {
 					fmt.Fprintln(cmd.OutOrStdout())
 				}
 				printDaemon(cmd.OutOrStdout(), d, g.verbose)
+				if px := cfg.ProxyFor(d.Profile); px != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %-16s %s\n", "proxy", proxyState(d.Profile, px))
+				}
 			}
 			return nil
 		},
@@ -149,4 +155,17 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%dh %dm", hours, int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dm", int(d.Minutes()))
+}
+
+// proxyState describes a profile's SOCKS5 proxy for status output.
+func proxyState(profile string, px *config.Proxy) string {
+	url := "socks5h://" + px.Listen
+	l := layout.For(profile)
+	if !fileExists(l.ProxySocketPath) {
+		return url + "  (not set up; run: sudo birdmux up " + profile + ")"
+	}
+	if exec.Command("systemctl", "is-active", "-q", l.ProxySocket).Run() != nil {
+		return url + "  (not listening)"
+	}
+	return url + "  listening"
 }

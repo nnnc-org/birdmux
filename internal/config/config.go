@@ -336,15 +336,22 @@ func (c *Config) Validate() error {
 		c.checkVia(fmt.Sprintf("dns[%d]", i), d.Via, add)
 	}
 	listens := map[string]bool{}
+	perProfile := map[string]bool{}
 	for i, p := range c.Proxies {
 		ap, err := netip.ParseAddrPort(p.Listen)
 		if err != nil {
 			add("proxy[%d]: listen: %v", i, err)
+		} else if !ap.Addr().IsLoopback() {
+			add("proxy[%d]: listen %s is not a loopback address; the proxy has no authentication, so it only listens on 127.0.0.1 or ::1", i, ap)
 		} else if listens[ap.String()] {
 			add("proxy[%d]: %s is used twice", i, ap)
 		} else {
 			listens[ap.String()] = true
 		}
+		if perProfile[p.Profile] {
+			add("proxy[%d]: profile %q already has a proxy (one per profile)", i, p.Profile)
+		}
+		perProfile[p.Profile] = true
 		if prof, ok := c.Profiles[p.Profile]; !ok {
 			add("proxy[%d]: unknown profile %q", i, p.Profile)
 		} else if prof.Mode != ModeNamespace {
@@ -413,3 +420,13 @@ func (c *Config) VethPool() netip.Prefix {
 // ValidName reports whether s is a valid profile name. Code that runs as
 // root checks names with it before turning them into paths.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
+
+// ProxyFor returns the profile's SOCKS5 proxy, or nil.
+func (c *Config) ProxyFor(profile string) *Proxy {
+	for i := range c.Proxies {
+		if c.Proxies[i].Profile == profile {
+			return &c.Proxies[i]
+		}
+	}
+	return nil
+}

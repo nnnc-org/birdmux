@@ -149,3 +149,39 @@ func renderAll(steps []Step) string {
 	}
 	return b.String()
 }
+
+func TestProxyUnits(t *testing.T) {
+	cfg, err := config.Parse([]byte("[profile.client]\nmode=\"namespace\"\n[[proxy]]\nprofile=\"client\"\nlisten=\"127.0.0.1:1081\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	veth := layout.VethFor(netip.MustParsePrefix("10.231.0.0/30"))
+	text := renderAll(NamespaceUp(cfg, cfg.Profiles["client"], veth, testEnv()))
+	for _, want := range []string{
+		"ListenStream=127.0.0.1:1081\n",
+		"NetworkNamespacePath=/run/netns/birdmux-client\nExecStart=/run/birdmux/bin/birdmux internal socks client --resolver 10.231.0.2:53\n",
+		"DynamicUser=yes\n",
+		"install -D -m 0755 /usr/bin/birdmux /run/birdmux/bin/birdmux",
+		"CapabilityBoundingSet=\n",
+		"InaccessiblePaths=-/var/lib/birdmux -/var/lib/netbird\n",
+		"systemctl restart birdmux-client_proxy.socket",
+		"ss -Hltn src 127.0.0.1 sport = :1081",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("plan lacks %q", want)
+		}
+	}
+	// Unit files are written before the reload that picks them up.
+	if strings.Index(text, "birdmux-client_proxy.service <<") > strings.Index(text, "systemctl daemon-reload") {
+		t.Error("proxy units written after daemon-reload")
+	}
+
+	// Without a proxy, stale proxy units are removed; down always removes them.
+	plain := renderAll(NamespaceUp(testCfg(t), testCfg(t).Profiles["client"], veth, testEnv()))
+	if !strings.Contains(plain, "rm -f /run/systemd/system/birdmux-client_proxy.socket") {
+		t.Error("up without a proxy does not clean up old proxy units")
+	}
+	if !strings.Contains(renderAll(NamespaceDown("client")), "systemctl stop birdmux-client_proxy.socket birdmux-client_proxy.service") {
+		t.Error("down does not stop the proxy")
+	}
+}
