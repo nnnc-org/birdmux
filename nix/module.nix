@@ -3,6 +3,11 @@
 let
   cfg = config.programs.birdmux;
   toml = pkgs.formats.toml { };
+
+  # The WireGuard port of each namespace profile, as birdmux computes it:
+  # wireguard_port, else 51821, 51822, ... by name (see config.WireguardPort).
+  namespaceNames = lib.sort lib.lessThan (lib.attrNames (lib.filterAttrs (_: p: (p.mode or "") == "namespace") (cfg.settings.profile or { })));
+  wireguardPorts = lib.imap1 (i: name: cfg.settings.profile.${name}.wireguard_port or (51820 + i)) namespaceNames;
 in
 {
   options.programs.birdmux = {
@@ -33,6 +38,17 @@ in
       '';
     };
 
+    openFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Open the WireGuard UDP port of every namespace profile in `settings`,
+        so peers can start direct connections to this machine. Without it,
+        direct connections still work when NAT traversal succeeds from this
+        side; otherwise peers use NetBird's relays.
+      '';
+    };
+
     loadKernelModules = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -57,5 +73,6 @@ in
       source = toml.generate "birdmux.toml" cfg.settings;
     };
     boot.kernelModules = lib.mkIf cfg.loadKernelModules [ "wireguard" "tun" ];
+    networking.firewall.allowedUDPPorts = lib.mkIf cfg.openFirewall wireguardPorts;
   };
 }

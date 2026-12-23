@@ -48,10 +48,11 @@ birdmux run client                     (you, no root)
   host's. NetBird manages its `resolv.conf` there and points it at its own
   resolver. The host's systemd-resolved, nscd and D-Bus are hidden from the
   namespace, so lookups cannot leak back to the host.
-- **Nothing is published by accident.** pasta forwards no ports in either
-  direction. The proxy listens on a socket that birdmux opens on the host
-  and hands to the namespace. During login, NetBird's SSO callback is
-  relayed the same way.
+- **Nothing is published by accident.** pasta forwards exactly one port: the
+  profile's WireGuard UDP port (see [Direct connections](#direct-connections)).
+  The proxy listens on a socket that birdmux opens on the host and hands to
+  the namespace. During login, NetBird's SSO callback is relayed the same
+  way.
 
 ## Requirements
 
@@ -104,7 +105,8 @@ birdmux never needs `sudo`, so there is no sudoers rule to set up.
 
 The module installs birdmux, writes `/etc/birdmux/config.toml` from `settings`
 if you set any, and loads the `wireguard` and `tun` modules at boot (disable
-with `loadKernelModules = false`).
+with `loadKernelModules = false`). With `openFirewall = true` it also opens
+the WireGuard port of every namespace profile in `settings`.
 
 The flake also has `packages.<system>.default` and `overlays.default`, which
 adds `pkgs.birdmux`, for home-manager or `nix profile install`. To try it
@@ -136,6 +138,7 @@ mode = "host"
 [profile.client]
 mode           = "namespace"
 management_url = "https://netbird.client.example"   # default: api.netbird.io
+# wireguard_port = 51821                              # default: 51821, 51822, ... by name
 
 # Optional SOCKS5 proxy into the profile. Loopback only: it has no auth.
 [[proxy]]
@@ -200,6 +203,29 @@ In Firefox, use a per-site proxy extension such as FoxyProxy or Container
 Proxy for the profile's domains and networks, with *Proxy DNS when using SOCKS
 v5* enabled. Firefox's own proxy setting sends everything through it.
 
+### Direct connections
+
+NetBird prefers direct (peer-to-peer) WireGuard connections and falls back
+to its relays. Each namespace profile gets its own WireGuard port,
+`wireguard_port` or 51821, 51822, ... by profile name (51820 is left to
+`netbird.service`). pasta forwards that one UDP port from the host into the
+namespace, using the same number on both sides, so WireGuard and NAT
+traversal leave from the host port peers can reach. `birdmux status` shows the
+port and how many peers are connected p2p or relayed (`birdmux netbird
+<profile> -- status -d` lists each peer's connection type).
+
+- Direct connections need NAT traversal to work from both ends. If this
+  machine's firewall blocks unsolicited UDP, open the port
+  (`programs.birdmux.openFirewall = true` on NixOS) so peers can start
+  connections too.
+- A peer on a multi-homed host must answer from the address it was
+  contacted on. NetBird's kernel mode replies through a raw socket, with
+  the source address the kernel picks; if that is a different (say,
+  private) address than the one peers use, the replies are dropped and the
+  peer stays relayed. Fix it on that host, for example by source-NATing its
+  WireGuard port to its public address.
+- Changing a profile's port takes effect when the profile restarts.
+
 ### Keeping profiles up
 
 `birdmux up` starts a transient systemd **user** service. It stops when you
@@ -211,12 +237,12 @@ loginctl enable-linger "$USER"        # or users.users.<name>.linger = true on N
 
 ## Limitations
 
-- **Peers connect through NetBird relays, not directly.** pasta does not
-  forward inbound UDP yet, so direct (P2P) connections are rare.
 - **Inside a profile, only your own user is mapped.** Files owned by other
   users show as `nobody`, and `sudo` does not work there. X11 clients that
   use the abstract socket cannot reach the display; Wayland and
-  filesystem-socket X11 are fine.
+  filesystem-socket X11 are fine. birdmux gives the namespace its own copy
+  of the system `ssh_config` (and the files it includes), because ssh refuses
+  config files owned by "nobody"; it is refreshed when the profile restarts.
 - **The host profile is read-only.** birdmux never starts, stops or
   reconfigures `netbird.service`.
 - **The profile's NetBird identity is a file you own,** at
