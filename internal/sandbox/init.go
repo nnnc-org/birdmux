@@ -49,6 +49,9 @@ func NSInit() error {
 	if err := privateEtc(l, spec.Upstream); err != nil {
 		return err
 	}
+	if err := ownSSHConfig(l.OverlayDir); err != nil {
+		logger.Printf("ssh config: %v (ssh may refuse the system config)", err)
+	}
 	// The host's resolver and name-service cache answer from the host's
 	// network; apps in here must use resolv.conf (NetBird's DNS) instead.
 	for _, d := range []string{"/run/systemd/resolve", "/run/nscd"} {
